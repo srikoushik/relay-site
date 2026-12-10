@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Relay for Slack</title>
+<meta name="claude:search" content="A working prototype of Relay for Slack, the simplest version of an employee advocacy tool. Inside a simulated Slack channel, someone types /relay to post a LinkedIn link with suggested captions, teammates share it from the message, and the message shows who has shared. Looks like a chat workspace with a channel, an app message and small dialogs.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a product mock-up that behaves like the shipped thing
+   IDEA Relay with no website and no dashboard: it lives inside one Slack channel
+   PICTURE the chat workspace itself, with Relay's message and its two buttons
+   COLOUR white and soft grey, near-black ink, a dark neutral sidebar; blue only for links and LinkedIn
+   TYPE Hanken Grotesk throughout
+   LAYOUT a short heading and controls, then the workspace window filling the rest of the screen */
+:root,:root[data-theme=dark],:root[data-theme=light]{color-scheme:light;
+--bg:#ffffff;--sunk:#f5f5f7;--ink:#1d1d1f;--mute:#6e6e73;--faint:#86868b;--line:#e8e8ed;--line2:#d2d2d7;
+--side:#1f2329;--side-ink:#c9ced6;--side-dim:#8d95a1;--link:#0b5cad;--li:#0a66c2;--li-h:#004182;--ok:#1a7f4b;--ok-soft:#eaf6ef;--bad:#b42318;--warn-soft:#fff8e6}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--sunk);color:var(--ink);font:15px/1.5 "Hanken Grotesk",-apple-system,BlinkMacSystemFont,"Helvetica Neue","Segoe UI",Arial,sans-serif;-webkit-font-smoothing:antialiased;overflow-x:clip}
+button,input,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--link);outline-offset:2px}
+svg.i{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.li-logo{width:15px;height:15px;fill:currentColor;flex:none}
+.page{height:100%;display:flex;flex-direction:column;gap:14px;padding:18px clamp(12px,3vw,32px) 16px;max-width:1280px;margin:0 auto}
+.top{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap}
+h1{font-size:26px;line-height:1.1;letter-spacing:-.025em;margin:0;font-weight:650}
+.top p{margin:4px 0 0;color:var(--mute);max-width:56ch}
+.ctl{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.ctl .lbl{color:var(--mute);font-size:13px}
+.seg{display:inline-flex;background:#e9e9ed;border-radius:9px;padding:3px}
+.seg button{border:0;background:none;padding:6px 12px;border-radius:7px;font-weight:550;font-size:14px;color:var(--mute);cursor:pointer;min-height:34px;white-space:nowrap}
+.seg button[aria-pressed=true]{background:#fff;color:var(--ink);box-shadow:0 1px 2px rgb(0 0 0/.1)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:36px;padding:0 13px;border-radius:8px;border:1px solid var(--line2);background:#fff;font-weight:600;font-size:14px;cursor:pointer;text-decoration:none;white-space:nowrap}
+.btn:hover{background:var(--sunk)}
+.btn.pri{background:var(--ink);border-color:var(--ink);color:#fff}
+.btn.pri:hover{background:#333336}
+.btn.li{background:var(--li);border-color:var(--li);color:#fff}
+.btn.li:hover{background:var(--li-h)}
+.btn.sm{min-height:30px;padding:0 10px;font-size:13px}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.quiet{background:none;border:0;color:var(--mute);font-size:13px;cursor:pointer;text-decoration:underline;text-underline-offset:3px;padding:4px}
+
+/* ---------- workspace window ---------- */
+.win{flex:1;min-height:460px;display:grid;grid-template-columns:232px minmax(0,1fr);background:#fff;border:1px solid var(--line2);border-radius:14px;overflow:hidden;box-shadow:0 1px 1px rgb(0 0 0/.03),0 18px 44px rgb(0 0 0/.08)}
+.sb{background:var(--side);color:var(--side-ink);padding:14px 10px;display:flex;flex-direction:column;gap:16px;overflow:auto}
+.ws{display:flex;align-items:center;gap:9px;padding:2px 8px 10px;border-bottom:1px solid rgb(255 255 255/.09);color:#fff;font-weight:650;font-size:16px}
+.ws span{width:26px;height:26px;border-radius:7px;background:#fff;color:var(--side);display:grid;place-items:center;font-size:13px;font-weight:700}
+.sb h3{font-size:12.5px;font-weight:600;color:var(--side-dim);margin:0 0 4px;padding:0 8px}
+.sb ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:1px}
+.sb button,.sb .inert{display:flex;align-items:center;gap:8px;width:100%;border:0;background:none;color:inherit;text-align:left;padding:5px 8px;border-radius:6px;font-size:14.5px;min-height:30px}
+.sb button{cursor:pointer}
+.sb button:hover{background:rgb(255 255 255/.07)}
+.sb button[aria-current=true]{background:#fff;color:var(--side);font-weight:600}
+.sb .inert{color:var(--side-dim)}
+.sb .hash{width:16px;text-align:center;opacity:.8}
+.sb .dot{width:16px;height:16px;border-radius:4px;background:#fff;color:var(--side);display:grid;place-items:center;font-size:9px;font-weight:700}
+.sb .n{margin-left:auto;background:#e0403a;color:#fff;border-radius:10px;font-size:11.5px;font-weight:700;padding:0 7px;line-height:18px}
+.sb .note{margin-top:auto;font-size:12.5px;color:var(--side-dim);padding:0 8px;line-height:1.4}
+.main{display:flex;flex-direction:column;min-height:0}
+.chead{padding:12px 20px;border-bottom:1px solid var(--line);display:flex;align-items:baseline;gap:10px}
+.chead b{font-size:16.5px;font-weight:650}
+.chead span{color:var(--mute);font-size:13px}
+.msgs{flex:1;overflow:auto;padding:14px 20px 6px;display:flex;flex-direction:column;gap:16px}
+.msg{display:grid;grid-template-columns:36px minmax(0,1fr);gap:10px}
+.av{width:36px;height:36px;border-radius:8px;display:grid;place-items:center;color:#fff;font-weight:650;font-size:13px;flex:none}
+.av.app{background:var(--ink)}
+.av.app svg{width:18px;height:18px;stroke:#fff;fill:none;stroke-width:1.6}
+.av.s{width:22px;height:22px;border-radius:6px;font-size:10px}
+.mh{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.mh b{font-weight:650}
+.mh time{color:var(--faint);font-size:12.5px}
+.tag{font-size:10.5px;font-weight:700;background:var(--sunk);border:1px solid var(--line);color:var(--mute);border-radius:4px;padding:0 4px;letter-spacing:.02em}
+.msg p{margin:1px 0 0;white-space:pre-line;overflow-wrap:anywhere}
+.eph{background:var(--warn-soft);border-radius:8px;padding:8px 10px;margin:0 -10px}
+.eph .only{color:var(--faint);font-size:12.5px;display:flex;gap:6px;align-items:center;margin-bottom:2px}
+.quote{border-left:3px solid var(--line2);padding:1px 0 1px 12px;margin-top:6px;color:#3a3a3d;white-space:pre-line}
+.unfurl{margin-top:8px;border:1px solid var(--line);border-left:3px solid var(--li);border-radius:8px;padding:9px 12px;max-width:520px;display:flex;flex-direction:column;gap:1px}
+.unfurl small{color:var(--mute);font-size:12.5px;display:flex;gap:6px;align-items:center}
+.unfurl small svg{color:var(--li)}
+.unfurl a{color:var(--link);font-weight:600;text-decoration:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.unfurl a:hover{text-decoration:underline}
+.acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;align-items:center}
+.done{display:inline-flex;align-items:center;gap:6px;color:var(--ok);font-weight:600;font-size:14px;min-height:36px}
+.prog{display:flex;align-items:center;gap:8px;margin-top:10px;color:var(--mute);font-size:13px;flex-wrap:wrap}
+.pile{display:flex}
+.pile .av{margin-left:-5px;box-shadow:0 0 0 2px #fff}
+.pile .av:first-child{margin-left:0}
+.meter{width:90px;height:5px;border-radius:5px;background:#e9e9ed;overflow:hidden}
+.meter i{display:block;height:100%;background:var(--ink);border-radius:5px;transition:width .4s ease}
+.comp{padding:8px 20px 16px;position:relative}
+.box{border:1px solid var(--line2);border-radius:10px;display:flex;align-items:center;gap:8px;padding:4px 6px 4px 12px;background:#fff}
+.box:focus-within{border-color:#9a9aa0;box-shadow:0 0 0 3px rgb(0 0 0/.05)}
+.box input{flex:1;border:0;outline:0;font-size:16px;min-height:38px;background:none}
+.hintrow{display:flex;gap:8px;align-items:center;margin-bottom:8px;color:var(--mute);font-size:13px;flex-wrap:wrap}
+.chip{border:1px solid var(--line2);background:#fff;border-radius:16px;padding:3px 11px;font-size:13px;font-weight:600;cursor:pointer;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.chip:hover{background:var(--sunk)}
+.cmd{position:absolute;left:20px;right:20px;bottom:calc(100% - 4px);background:#fff;border:1px solid var(--line2);border-radius:10px;box-shadow:0 10px 30px rgb(0 0 0/.12);padding:6px}
+.cmd button{display:flex;gap:10px;align-items:center;width:100%;border:0;background:var(--sunk);border-radius:7px;padding:8px 10px;text-align:left;cursor:pointer}
+.cmd code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:650;font-size:14px}
+.cmd span{color:var(--mute);font-size:13.5px}
+.home{flex:1;overflow:auto;padding:18px 20px;display:flex;flex-direction:column;gap:18px}
+.home h2{font-size:15px;margin:0 0 8px;font-weight:650}
+.rowc{border:1px solid var(--line);border-radius:10px;padding:12px 14px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.rowc+.rowc{margin-top:8px}
+.rowc b{font-weight:600;display:block}
+.rowc small{color:var(--mute);font-size:13px}
+.empty{color:var(--mute);border:1px dashed var(--line2);border-radius:10px;padding:16px;text-align:center}
+
+/* ---------- dialogs ---------- */
+.scrim{position:fixed;inset:0;background:rgb(15 17 20/.5);display:grid;place-items:center;padding:16px;z-index:20;animation:fade .15s ease}
+.modal{width:min(560px,100%);max-height:calc(100vh - 32px);max-height:calc(100dvh - 32px);display:flex;flex-direction:column;background:#fff;border-radius:12px;box-shadow:0 20px 60px rgb(0 0 0/.3)}
+.mhd{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:16px 20px;border-bottom:1px solid var(--line)}
+.mhd h2{font-size:18px;margin:0;font-weight:650;display:flex;gap:10px;align-items:center}
+.mhd .av.app{width:26px;height:26px;border-radius:7px}
+.mhd .av.app svg{width:14px;height:14px}
+.x{width:32px;height:32px;display:grid;place-items:center;border:0;background:none;border-radius:7px;color:var(--mute);cursor:pointer}
+.x:hover{background:var(--sunk);color:var(--ink)}
+.mhd,.mft{flex:none}
+.mbd{padding:18px 20px;overflow:auto;min-height:0;flex:1 1 auto;display:flex;flex-direction:column;gap:14px}
+.mft{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:14px 20px;border-top:1px solid var(--line);flex-wrap:wrap}
+.field{display:flex;flex-direction:column;gap:5px}
+.field label,.flabel{font-weight:600;font-size:14px}
+.field small,.hint{color:var(--mute);font-size:13px;margin:0}
+.err{color:var(--bad);font-size:13px;margin:0}
+.field input,.field textarea{width:100%;border:1px solid var(--line2);border-radius:8px;padding:9px 11px;font-size:16px;line-height:1.4;min-height:42px;background:#fff}
+.field textarea{resize:vertical;min-height:64px}
+.field input:focus,.field textarea:focus{outline:none;border-color:var(--link);box-shadow:0 0 0 3px rgb(11 92 173/.16)}
+.cap{border:1px solid var(--line);border-radius:10px;padding:12px 14px;display:flex;flex-direction:column;gap:10px}
+.cap p{margin:0;white-space:pre-line}
+.cap .r{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.cap .r span{color:var(--faint);font-size:13px}
+.sum{border:1px solid var(--line);border-radius:10px}
+.sum div{display:flex;justify-content:space-between;gap:12px;padding:10px 14px;border-top:1px solid var(--line)}
+.sum div:first-child{border-top:0}
+.sum b{font-weight:600;white-space:nowrap}
+.sum span{color:var(--mute)}
+.plist{display:flex;flex-direction:column}
+.plist div{display:flex;align-items:center;gap:10px;padding:7px 0;border-top:1px solid var(--line)}
+.plist div:first-child{border-top:0}
+.plist small{margin-left:auto;color:var(--faint);font-size:13px}
+.cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px}
+.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 15px;border-radius:10px;font-weight:550;z-index:30;box-shadow:0 8px 24px rgb(0 0 0/.2);max-width:calc(100% - 32px);animation:rise .25s ease}
+.foot{color:var(--faint);font-size:12.5px;margin:0}
+@keyframes fade{from{opacity:0}}
+@keyframes rise{from{opacity:0;transform:translate(-50%,8px)}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+@media (max-width:760px){
+.page{height:auto;min-height:100%}
+.win{grid-template-columns:minmax(0,1fr);min-height:620px}
+.sb{flex-direction:row;align-items:center;gap:8px;padding:8px 10px;overflow-x:auto}
+.ws{border:0;padding:0 6px 0 2px}.ws b,.sb h3,.sb .inert,.sb .note{display:none}
+.sb ul{flex-direction:row;gap:4px}.sb button{width:auto;white-space:nowrap}
+.cols{grid-template-columns:minmax(0,1fr)}
+.msgs,.home{padding-inline:14px}.comp{padding-inline:14px}.chead{padding-inline:14px}
+h1{font-size:23px}}
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="top">
+    <div><h1>Relay for Slack</h1><p>The whole product is one command in one channel. No website to sign in to, no dashboard, nothing for employees to install.</p></div>
+    <div class="ctl"><span class="lbl">You are</span><div class="seg" id="who" role="group" aria-label="Signed in as"></div>
+      <button class="btn sm" data-act="sim">Simulate teammates sharing</button><button class="btn sm" data-act="endtrial">End the free trial</button><button class="quiet" data-act="reset">Reset</button></div>
+  </div>
+  <div class="win">
+    <aside class="sb" id="sb"></aside>
+    <section class="main" id="main"></section>
+  </div>
+  <p class="foot">Simulated Slack workspace for a prototype. People, messages and the company are made up, and nothing is sent to Slack or LinkedIn except the links you click.</p>
+</div>
+<div id="layer"></div>
+<script>
+{
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const $ = id => document.getElementById(id);
+const ico = {check:'<path d="m5 12.5 4.5 4.5L19 7.5"/>', x:'<path d="M6 6l12 12M18 6 6 18"/>', eye:'<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>', out:'<path d="M14 5h5v5M19 5l-8 8M11 6H6a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-5"/>', bell:'<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15L6 16ZM10 20a2 2 0 0 0 4 0"/>', send:'<path d="M21 3 10 14M21 3l-7 18-4-7-7-4 18-7Z"/>'};
+const I = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ico[n]}</svg>`;
+const LI = '<svg class="li-logo" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.45 20.45h-3.56v-5.57c0-1.33-.02-3.04-1.85-3.04-1.85 0-2.14 1.45-2.14 2.94v5.67H9.35V9h3.41v1.56h.05c.48-.9 1.64-1.85 3.37-1.85 3.6 0 4.27 2.37 4.27 5.46v6.28ZM5.34 7.43a2.06 2.06 0 1 1 0-4.13 2.06 2.06 0 0 1 0 4.13ZM7.12 20.45H3.56V9h3.56v11.45ZM22.22 0H1.77C.79 0 0 .77 0 1.73v20.54C0 23.23.79 24 1.77 24h20.45c.98 0 1.78-.77 1.78-1.73V1.73C24 .77 23.2 0 22.22 0Z"/></svg>';
+const RINGS = '<svg viewBox="0 0 16 16"><circle cx="6" cy="8" r="3.2"/><circle cx="10" cy="8" r="3.2"/></svg>';
+const COLORS = ['#3d5a80','#6b4e71','#2a7f62','#9c6644','#4a6fa5','#7d5a50','#40798c','#8b5e83','#5c7457','#a0522d','#3e6259','#6d597a','#355070'];
+const PEOPLE = ['Kavya Nair','Ananya Rao','Arjun Mehta','Sneha Iyer','Karthik Raman','Meera Krishnan','Rohan Gupta','Ravi Menon','Divya Sharma','Vikram Singh','Aditi Desai','Nikhil Joshi','Pooja Reddy'].map((name,i) => ({id:'u'+i, i, name}));
+const who = id => PEOPLE.find(p => p.id === id);
+const first = id => who(id).name.split(' ')[0];
+const av = (p, cls='') => `<span class="av ${cls}" style="background:${COLORS[p.i % COLORS.length]}">${esc(p.name.split(' ').map(w => w[0]).join(''))}</span>`;
+const appAv = `<span class="av app">${RINGS}</span>`;
+const pad2 = n => String(n).padStart(2,'0');
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${pad2(d.getMonth()+1)}-${pad2(d.getDate())}`; };
+const plusDays = n => { const d = new Date(); d.setDate(d.getDate()+n); return `${d.getFullYear()}-${pad2(d.getMonth()+1)}-${pad2(d.getDate())}`; };
+const fmtDate = s => { const [y,m,d] = s.split('-').map(Number); return new Date(y, m-1, d).toLocaleDateString('en-US', {weekday:'short', month:'short', day:'numeric'}); };
+const fmtLong = s => { const [y,m,d] = s.split('-').map(Number); return new Date(y, m-1, d).toLocaleDateString('en-US', {month:'short', day:'numeric', year:'numeric'}); };
+const clock = () => new Date().toLocaleTimeString('en-US', {hour:'numeric', minute:'2-digit'});
+
+const KEY = 'relay-slack-v3';
+const fresh = () => ({v:1, me:'u0', view:'channel', feed:[
+  {k:'text', by:'u6', at:'9:12 AM', text:'Morning all. Release notes for 4.2 are in the wiki.'},
+  {k:'text', by:'u0', at:'9:40 AM', text:'The Deepfake Ghost goes live on LinkedIn at 10. I will share his first post here through Relay so it is easy for everyone to repost.'},
+  {k:'app', at:'9:41 AM', text:'Relay is ready in #general. Type /relay to ask this channel to share a LinkedIn post.'}
+], camps:[], dms:{}, plan:{used:0, limit:3, paid:null}});
+let S;
+try { S = JSON.parse(localStorage.getItem(KEY)); } catch { S = null; }
+if (!S || S.v !== 1) S = fresh();
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} };
+let ui = {modal:null, cmd:false, draft:null, err:{}};
+const PRICES = {month:{label:'Monthly', amt:9, per:'month', days:30}, year:{label:'Yearly', amt:60, per:'year', days:365}};
+const left = () => Math.max(0, S.plan.limit - S.plan.used);
+const locked = () => !S.plan.paid && left() === 0;
+const PITCH = '$9 a month or $60 a year for the whole workspace, with unlimited people and posts';
+const camp = id => S.camps.find(c => c.id === id);
+const hasShared = (c, uid) => c.shared.some(x => x.u === uid);
+const pending = c => PEOPLE.filter(p => !hasShared(c, p.id));
+const liCompose = (c, text) => 'https://www.linkedin.com/feed/?shareActive=true&text=' + encodeURIComponent(text + '\n\n' + c.url);
+const unread = uid => (S.dms[uid] || []).filter(d => { const c = camp(d.cid); return c && !hasShared(c, uid); }).length;
+
+/* ---------- pieces ---------- */
+function campBlock(c, compact){
+  const n = c.shared.length, mine = hasShared(c, S.me), by = who(c.by);
+  const faces = c.shared.slice(-5).map(x => av(who(x.u), 's')).join('');
+  return `${compact ? '' : `<p><b>${esc(by.name)}</b> asked #general to share a LinkedIn post.</p>`}
+    ${c.note ? `<div class="quote">${esc(c.note)}</div>` : ''}
+    <div class="unfurl"><small>${LI}LinkedIn</small><a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.url)}</a></div>
+    <div class="acts">${mine ? `<span class="done">${I('check')}You shared this</span>` : `<button class="btn li" data-act="share" data-id="${c.id}">${LI}Share on LinkedIn</button>`}
+      <button class="btn" data-act="list" data-id="${c.id}">${I('eye')}Who has shared</button></div>
+    <div class="prog">${faces ? `<span class="pile">${faces}</span>` : ''}<span class="meter"><i style="width:${Math.round(n / PEOPLE.length * 100)}%"></i></span>
+      <span><b style="color:var(--ink)">${n} of ${PEOPLE.length}</b> shared · Share by ${fmtDate(c.due)}</span></div>`;
+}
+function feedItem(m){
+  if (m.k === 'text') { const p = who(m.by); return `<div class="msg">${av(p)}<div><div class="mh"><b>${esc(p.name)}</b><time>${m.at}</time></div><p>${esc(m.text)}</p></div></div>`; }
+  if (m.k === 'app') return `<div class="msg">${appAv}<div><div class="mh"><b>Relay</b><span class="tag">APP</span><time>${m.at}</time></div><p>${esc(m.text)}</p></div></div>`;
+  if (m.k === 'camp') { const c = camp(m.cid); return c ? `<div class="msg">${appAv}<div><div class="mh"><b>Relay</b><span class="tag">APP</span><time>${m.at}</time></div>${campBlock(c)}</div></div>` : ''; }
+  if (m.k === 'eph') return m.to === S.me ? `<div class="msg eph">${appAv}<div><div class="only">${I('eye')}Only visible to you</div><div class="mh"><b>Relay</b><span class="tag">APP</span><time>${m.at}</time></div><p>${esc(m.text)}</p>${m.act === 'upgrade' && !S.plan.paid ? `<div class="acts"><button class="btn pri sm" data-act="upgrade">Upgrade</button></div>` : ''}</div></div>` : '';
+  return '';
+}
+function renderSide(){
+  const n = unread(S.me);
+  $('sb').innerHTML = `<div class="ws"><span>N</span><b>Northwind</b></div>
+    <div><h3>Channels</h3><ul>
+      <li><button data-act="view" data-v="channel" aria-current="${S.view === 'channel'}"><span class="hash">#</span>general</button></li>
+      <li><span class="inert"><span class="hash">#</span>marketing</span></li><li><span class="inert"><span class="hash">#</span>random</span></li></ul></div>
+    <div><h3>Apps</h3><ul><li><button data-act="view" data-v="app" aria-current="${S.view === 'app'}"><span class="dot">R</span>Relay${n ? `<span class="n">${n}</span>` : ''}</button></li></ul></div>
+    <p class="note">Only #general and the Relay app are live in this prototype.</p>`;
+  $('who').innerHTML = ['u0','u1','u2'].map(id => `<button data-act="me" data-id="${id}" aria-pressed="${S.me === id}">${esc(first(id))}${id === 'u0' ? ' (marketing)' : ''}</button>`).join('');
+}
+function renderMain(){
+  if (S.view === 'app') { renderApp(); return; }
+  $('main').innerHTML = `<div class="chead"><b># general</b><span>${PEOPLE.length} members</span></div>
+    <div class="msgs" id="msgs">${S.feed.map(feedItem).join('')}</div>
+    <div class="comp">${ui.cmd ? `<div class="cmd"><button data-act="new"><code>/relay</code><span>Ask this channel to share a LinkedIn post</span></button></div>` : ''}
+      <div class="hintrow"><span>Try the command:</span><button class="chip" data-act="new">/relay</button></div>
+      <form class="box" id="say"><input id="inp" autocomplete="off" aria-label="Message #general" placeholder="Message #general, or type /relay"><button class="btn sm pri" aria-label="Send">${I('send')}</button></form></div>`;
+  const el = $('msgs'); el.scrollTop = el.scrollHeight;
+}
+function renderApp(){
+  const todo = S.camps.filter(c => !hasShared(c, S.me)), mine = S.camps.filter(c => c.by === S.me), dms = (S.dms[S.me] || []).filter(d => camp(d.cid));
+  $('main').innerHTML = `<div class="chead"><b>Relay</b><span>App home for ${esc(who(S.me).name)}</span></div><div class="home">
+    <div><h2>Plan</h2>${planRow()}</div>
+    <div><h2>Waiting for you</h2>${todo.map(c => `<div class="rowc"><div><b>${esc(c.note.split('\n')[0] || 'LinkedIn post')}</b><small>From ${esc(first(c.by))} · Share by ${fmtDate(c.due)}</small></div><button class="btn li sm" data-act="share" data-id="${c.id}">${LI}Share on LinkedIn</button></div>`).join('') || `<div class="empty">Nothing waiting. You are all caught up.</div>`}</div>
+    ${mine.length ? `<div><h2>Posts you asked people to share</h2>${mine.map(c => `<div class="rowc"><div><b>${esc(c.note.split('\n')[0] || 'LinkedIn post')}</b><small>${c.shared.length} of ${PEOPLE.length} shared · Share by ${fmtDate(c.due)}</small></div><button class="btn sm" data-act="list" data-id="${c.id}">${I('eye')}Who has shared</button></div>`).join('')}</div>` : ''}
+    <div><h2>Reminders</h2>${dms.map(d => { const c = camp(d.cid); return `<div class="msg" style="margin-bottom:14px">${appAv}<div><div class="mh"><b>Relay</b><span class="tag">APP</span><time>${d.at}</time></div><p>${esc(first(c.by))} sent a reminder: this post is due ${fmtDate(c.due)}. It takes under a minute.</p>${campBlock(c, true)}</div></div>`; }).join('') || `<div class="empty">No reminders.</div>`}</div></div>`;
+}
+function planRow(){
+  const pl = S.plan;
+  if (pl.paid) { const pr = PRICES[pl.paid.cycle]; return `<div class="rowc"><div><b>Relay ${pr.label}</b><small>$${pr.amt} a ${pr.per} for the whole workspace · Renews ${fmtLong(pl.paid.renews)}</small></div><button class="btn sm" data-act="billing">Manage billing</button></div>`; }
+  return `<div class="rowc"><div><b>${locked() ? 'Free trial ended' : 'Free trial'}</b><small>${locked() ? `All ${pl.limit} free posts used.` : `${left()} of ${pl.limit} free posts left.`} Then ${PITCH}.</small></div><button class="btn pri sm" data-act="upgrade">Upgrade</button></div>`;
+}
+function renderModal(){
+  const m = ui.modal, L = $('layer');
+  if (!m) { L.innerHTML = ''; return; }
+  const frame = (title, body, foot) => `<div class="scrim" data-act="scrim"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="mt"><div class="mhd"><h2 id="mt">${appAv}${title}</h2><button class="x" data-act="close" aria-label="Close">${I('x')}</button></div><div class="mbd">${body}</div><div class="mft">${foot}</div></div></div>`;
+  if (m.k === 'new') { const d = ui.draft, e = ui.err;
+    L.innerHTML = frame('Share a LinkedIn post', `${S.plan.paid ? '' : `<p class="hint">Free trial: ${left()} of ${S.plan.limit} free posts left.</p>`}
+      <div class="field"><label for="n-url">LinkedIn post link</label><input id="n-url" data-f="url" value="${esc(d.url)}" placeholder="https://www.linkedin.com/posts/…">${e.url ? `<p class="err">${e.url}</p>` : ''}</div>
+      <div class="field"><label for="n-note">Message to the channel</label><textarea id="n-note" data-f="note" rows="2" placeholder="Why this post matters, in a line or two">${esc(d.note)}</textarea></div>
+      <div class="field"><label for="n-c0">Suggested captions</label><small>Up to three. People pick one and can edit it on LinkedIn.</small>
+        ${[0,1,2].map(i => `<textarea id="n-c${i}" data-c="${i}" rows="2" aria-label="Caption ${i+1}" placeholder="Caption ${i+1}${i ? ' (optional)' : ''}">${esc(d.caps[i])}</textarea>`).join('')}${e.caps ? `<p class="err">${e.caps}</p>` : ''}</div>
+      <div class="field" style="max-width:220px"><label for="n-due">Share by</label><input type="date" id="n-due" data-f="due" value="${esc(d.due)}" min="${today()}"></div>`,
+      `<button class="quiet" data-act="example">Fill with an example</button><div style="display:flex;gap:8px"><button class="btn" data-act="close">Cancel</button><button class="btn pri" data-act="post">Post to #general</button></div>`); }
+  if (m.k === 'pay') { const pr = PRICES[m.cycle];
+    L.innerHTML = frame('Upgrade Relay', `<p class="hint">In the live product this page is hosted by the payment provider and opens in the browser.</p>
+      <div class="field"><span class="flabel">Billing</span><div class="seg" role="group" aria-label="Billing period" style="align-self:flex-start">${['year','month'].map(k => `<button data-act="cycle" data-v="${k}" aria-pressed="${m.cycle === k}">${PRICES[k].label}, $${PRICES[k].amt}</button>`).join('')}</div></div>
+      <div class="sum"><div><span>Relay for the Northwind workspace</span><b>$${pr.amt} / ${pr.per}</b></div><div><span>People and posts</span><b>Unlimited</b></div><div><span>${m.cycle === 'year' ? 'Works out to' : 'Or pay yearly'}</span><b>${m.cycle === 'year' ? '$5 / month' : '$60 / year'}</b></div><div><span>Next charge</span><b>${fmtLong(plusDays(pr.days))}</b></div></div>`,
+      `<span class="hint">Simulated checkout: no card is collected and nothing is charged.</span><div style="display:flex;gap:8px"><button class="btn" data-act="close">Cancel</button><button class="btn pri" data-act="pay">Pay $${pr.amt}</button></div>`); }
+  if (m.k === 'bill') { const pr = PRICES[S.plan.paid.cycle];
+    L.innerHTML = frame('Billing', `<div class="sum"><div><span>Plan</span><b>Relay ${pr.label}</b></div><div><span>Price</span><b>$${pr.amt} / ${pr.per}</b></div><div><span>Started</span><b>${fmtLong(S.plan.paid.since)}</b></div><div><span>Next charge</span><b>${fmtLong(S.plan.paid.renews)}</b></div></div>
+      <p class="hint">In the live product, invoices, card changes and cancelling are handled on the payment provider's page.</p>`,
+      `<button class="quiet" data-act="cancelplan">Cancel plan</button><button class="btn pri" data-act="close">Done</button>`); }
+  if (m.k === 'share') { const c = camp(m.id);
+    L.innerHTML = frame('Share on LinkedIn', `<p class="hint">Pick a caption. LinkedIn opens with it filled in and the post linked, and you can edit it there before you press Post.</p>
+      ${c.caps.map((t,i) => `<div class="cap"><p>${esc(t)}</p><div class="r"><span>Caption ${i+1}</span><a class="btn li sm" href="${esc(liCompose(c, t))}" target="_blank" rel="noopener" data-act="opened">${LI}Use this caption${I('out')}</a></div></div>`).join('')}
+      <p class="hint">Would you rather repost the original? <a href="${esc(c.url)}" target="_blank" rel="noopener" data-act="opened" style="color:var(--link)">Open the post on LinkedIn</a>.</p>`,
+      `<span class="hint">${m.opened ? 'Posted it? Let the channel know.' : 'Come back here after posting.'}</span><div style="display:flex;gap:8px"><button class="btn" data-act="close">Not now</button><button class="btn pri" data-act="shared">${I('check')}I've shared it</button></div>`); }
+  if (m.k === 'list') { const c = camp(m.id), no = pending(c), canRemind = c.by === S.me && no.length;
+    const yes = [...c.shared].reverse();
+    L.innerHTML = frame('Who has shared', `<div class="cols">
+        <div><div class="flabel" style="margin-bottom:4px">Shared · ${yes.length}</div><div class="plist">${yes.map(x => `<div>${av(who(x.u), 's')}<span>${esc(who(x.u).name)}</span><small>${x.at}</small></div>`).join('') || '<div><span class="hint">No one yet</span></div>'}</div></div>
+        <div><div class="flabel" style="margin-bottom:4px">Not yet · ${no.length}</div><div class="plist">${no.map(p => `<div>${av(p, 's')}<span>${esc(p.name)}</span></div>`).join('') || '<div><span class="hint">Everyone has shared</span></div>'}</div></div></div>`,
+      `<span class="hint">${c.by === S.me ? 'Reminders go as a private message from Relay.' : `Only ${esc(first(c.by))} can send reminders.`}</span><div style="display:flex;gap:8px"><button class="btn" data-act="close">Close</button>${canRemind ? `<button class="btn pri" data-act="remind" data-id="${c.id}">${I('bell')}Remind ${no.length} ${no.length === 1 ? 'person' : 'people'}</button>` : ''}</div>`); }
+}
+function render(){ renderSide(); renderMain(); renderModal(); }
+let tt; function toast(t){ clearTimeout(tt); document.querySelector('.toast')?.remove(); const e = document.createElement('div'); e.className = 'toast'; e.textContent = t; document.body.appendChild(e); tt = setTimeout(() => e.remove(), 3000); }
+const blankDraft = () => ({url:'', note:'', caps:['','',''], due:plusDays(5)});
+const openNew = () => { if (locked()) { ui.cmd = false; ui.modal = null; S.view = 'channel';
+    S.feed.push({k:'eph', to:S.me, at:clock(), act:'upgrade', text:`The free trial has ended: Northwind has used its ${S.plan.limit} free posts. Relay is ${PITCH}. Posts already in the channel keep working.`}); save(); render(); return; }
+  ui.cmd = false; ui.draft = ui.draft || blankDraft(); ui.err = {}; ui.modal = {k:'new'}; S.view = 'channel'; render(); $('n-url')?.focus(); };
+
+/* ---------- events ---------- */
+document.addEventListener('click', ev => {
+  const el = ev.target.closest('[data-act]'); if (!el) return; const a = el.dataset.act;
+  if (a === 'scrim' && ev.target !== el) return;
+  if (a === 'me') { S.me = el.dataset.id; ui.modal = null; save(); render(); }
+  else if (a === 'view') { S.view = el.dataset.v; save(); render(); }
+  else if (a === 'reset') { S = fresh(); ui = {modal:null, cmd:false, draft:null, err:{}}; save(); render(); toast('Prototype reset'); }
+  else if (a === 'new') openNew();
+  else if (a === 'upgrade') { ui.modal = {k:'pay', cycle:'year'}; renderModal(); }
+  else if (a === 'cycle') { ui.modal.cycle = el.dataset.v; renderModal(); }
+  else if (a === 'pay') { const k = ui.modal.cycle, pr = PRICES[k]; S.plan.paid = {cycle:k, since:today(), renews:plusDays(pr.days)};
+    S.feed.push({k:'app', at:clock(), text:`${first(S.me)} upgraded Northwind to Relay ${pr.label}. Posts are now unlimited for everyone here.`}); ui.modal = null; save(); render(); toast(`Payment received. Relay ${pr.label} is active.`); }
+  else if (a === 'billing') { ui.modal = {k:'bill'}; renderModal(); }
+  else if (a === 'cancelplan') { S.plan.paid = null; ui.modal = null; save(); render(); toast('Plan cancelled'); }
+  else if (a === 'endtrial') { S.plan.used = S.plan.limit; S.plan.paid = null; ui.modal = null; save(); render(); toast('Free trial used up. Now try /relay.'); }
+  else if (a === 'example') { ui.draft = {url:'https://lnkd.in/p/eU4sADBF', note:"The Deepfake Ghost is officially on LinkedIn. We are trying something a little different to build awareness about deepfake fraud: talking about it from the fraudster's side. His first post is live, so please follow him, like the post and repost it.",
+      caps:["Our biggest adversary just joined LinkedIn. \u{1F47B}\n\nMeet the Deepfake Ghost, Northwind's newest initiative to raise awareness about deepfake fraud.\n\nGive him a follow. Just do not give him your identity.",
+        "We spend our days fighting deepfakes. Now, one of them has a LinkedIn profile. \u{1F47B}\n\nMeet the Deepfake Ghost - a deepfake fraud awareness initiative by Northwind.",
+        "What if someone could borrow your face and take a loan in your name?\n\nIt is no longer a hypothetical question.\n\nAt Northwind, we are bringing this threat to life through an unlikely character - the Deepfake Ghost. \u{1F47B}"], due:plusDays(5)}; ui.err = {}; renderModal(); }
+  else if (a === 'post') { const d = ui.draft, e = {};
+    if (!/^https:\/\/((www\.)?linkedin\.com\/(posts|feed\/update)\/|lnkd\.in\/)/i.test(d.url.trim())) e.url = 'Use a link to a LinkedIn post: linkedin.com/posts/…, linkedin.com/feed/update/… or a lnkd.in short link.';
+    const caps = d.caps.map(c => c.trim()).filter(Boolean); if (!caps.length) e.caps = 'Add at least one caption.';
+    ui.err = e; if (e.url || e.caps) { renderModal(); return; }
+    const id = 'c' + Date.now().toString(36);
+    S.camps.push({id, by:S.me, url:d.url.trim(), note:d.note.trim(), caps, due:d.due || plusDays(5), shared:[]});
+    S.feed.push({k:'camp', cid:id, at:clock()}); if (!S.plan.paid) S.plan.used++; ui.draft = null; ui.modal = null; S.view = 'channel'; save(); render(); }
+  else if (a === 'share') { ui.modal = {k:'share', id:el.dataset.id, opened:false}; renderModal(); }
+  else if (a === 'opened') { ui.modal.opened = true; setTimeout(renderModal, 300); }
+  else if (a === 'shared') { const c = camp(ui.modal.id); if (!hasShared(c, S.me)) c.shared.push({u:S.me, at:clock()}); ui.modal = null; save(); render(); toast(`Thanks, ${first(S.me)}. ${c.shared.length} of ${PEOPLE.length} have shared.`); }
+  else if (a === 'list') { ui.modal = {k:'list', id:el.dataset.id}; renderModal(); }
+  else if (a === 'remind') { const c = camp(el.dataset.id), no = pending(c);
+    for (const p of no) { (S.dms[p.id] = S.dms[p.id] || []).push({cid:c.id, at:clock()}); }
+    S.feed.push({k:'eph', to:S.me, at:clock(), text:`Reminder sent privately to ${no.length} ${no.length === 1 ? 'person' : 'people'} who have not shared yet.`}); ui.modal = null; S.view = 'channel'; save(); render(); }
+  else if (a === 'sim') { const c = S.camps[S.camps.length - 1];
+    if (!c) { toast('Post something with /relay first'); return; }
+    const pool = pending(c).filter(p => !['u0','u1','u2'].includes(p.id)).slice(0, 3);
+    if (!pool.length) { toast('All simulated teammates have shared'); return; }
+    pool.forEach(p => c.shared.push({u:p.id, at:clock()})); save(); render(); toast(`${pool.map(p => p.name.split(' ')[0]).join(', ')} shared.`); }
+  else if (a === 'close' || a === 'scrim') { ui.modal = null; renderModal(); }
+});
+document.addEventListener('input', ev => { const t = ev.target;
+  if (t.id === 'inp') { const on = t.value.trim().startsWith('/'); if (on !== ui.cmd) { ui.cmd = on; const v = t.value; renderMain(); const n = $('inp'); n.value = v; n.focus(); } return; }
+  if (ui.draft && t.dataset.f) ui.draft[t.dataset.f] = t.value; else if (ui.draft && t.dataset.c !== undefined) ui.draft.caps[+t.dataset.c] = t.value; });
+document.addEventListener('submit', ev => { ev.preventDefault(); if (ev.target.id !== 'say') return;
+  const v = $('inp').value.trim(); if (!v) return;
+  if (v.startsWith('/')) { if (v.split(' ')[0] === '/relay') openNew(); else { S.feed.push({k:'eph', to:S.me, at:clock(), text:`${v.split(' ')[0]} is not a command here. Try /relay.`}); ui.cmd = false; save(); render(); } return; }
+  S.feed.push({k:'text', by:S.me, at:clock(), text:v}); save(); render(); $('inp').focus(); });
+document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && ui.modal) { ui.modal = null; renderModal(); } });
+render();
+}
+</script>
+</body>
+</html>
